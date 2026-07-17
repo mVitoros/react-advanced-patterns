@@ -1,55 +1,73 @@
-import { useEffect, useState } from "react";
-import Cache from "./caching/cache";
+import { useQuery } from "./caching/useQuery";
 
-const fetchUsers = async () => {
-  const response = await fetch("https://jsonplaceholder.typicode.com/users");
+type Users = {
+  results: {
+    name: { first: string; last: string };
+    phone: string;
+    email: string;
+  }[];
+};
+
+let fetchCallCount = 0;
+
+const fetchUsers = async (): Promise<Users> => {
+  fetchCallCount++; // Increment on every call
+
+  const response = await fetch("https://randomuser.me/api/");
 
   if (!response.ok) {
     throw new Error("Something went wrong");
   }
 
-  const users: { id: number; name: string }[] = await response.json();
+  const users: Users = await response.json();
+
+  // Trigger the 2-second inline delay ONLY on the second call
+  if (fetchCallCount === 2) {
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+  }
 
   return users;
 };
 
-const cache = new Cache();
-
 function App() {
-  const [rUsers, setRUsers] = useState<{ id: number; name: string }[]>([]);
-  console.log(cache.entries());
-  useEffect(() => {
-    const loadUsers = async () => {
-      const users = await cache.fetch(fetchUsers, "users");
-      setRUsers(users);
-    };
-    const loadUsers1 = async () => {
-      const users = await cache.fetch(fetchUsers, "users");
-      setRUsers(users);
-    };
-    loadUsers();
-    loadUsers1();
-  }, []);
+  const { data, refetch, invalidate, status } = useQuery({
+    fetcherFn: fetchUsers,
+    key: "users",
+  });
 
-  console.log(rUsers);
+  console.log(data);
+  console.log(status);
 
   return (
     <div>
       <button
         onClick={() => {
           console.log("=== Attempting to call backend ===");
-          cache.fetch(fetchUsers, "users").then((users) => setRUsers(users));
+          refetch();
         }}
       >
         Fetch
       </button>
       <button
         onClick={() => {
-          cache.invalidate("users");
+          invalidate("users");
         }}
       >
         Invalidate
       </button>
+
+      <div>
+        {data?.results.map((user, id) => (
+          <div key={id}>
+            <div>
+              {user.name.first}
+              {user.name.last}
+            </div>
+            <div>{user.email}</div>
+            <div>{user.phone}</div>
+          </div>
+        ))}
+      </div>
     </div>
   );
 }
