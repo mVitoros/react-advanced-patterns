@@ -1,0 +1,1 @@
+export const DEFAULT_INVALIDATION_TIMER = 10 * 1000;

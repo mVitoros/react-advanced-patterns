@@ -1,128 +1,163 @@
-const INVALIDATION_TIMER = 10 * 1000;
-
-type CacheStatus<T> =
-  | { status: "fulfilled"; value: T; addedAt: number }
-  | { status: "pending"; value: Promise<T> };
-
-type CacheEntry<T> = CacheStatus<T>;
-
-type Unsubscribe = VoidFunction;
-
-type Subscriber<T> = (data: T) => void;
+import { DEFAULT_INVALIDATION_TIMER } from "./constants";
+import type { QueryState, Subscriber } from "./types";
 
 class Cache {
-  private cache = new Map<string, CacheEntry<unknown>>();
-  private listeners = new Map<string, Set<Subscriber<unknown>>>();
+  private cache = new Map<string, QueryState<unknown>>();
+  private subscribers = new Map<string, Set<Subscriber<unknown>>>();
+  private invalidationTimer: number;
 
-  clear() {
-    this.cache.clear();
+  constructor(invalidationTimer = DEFAULT_INVALIDATION_TIMER) {
+    this.invalidationTimer = invalidationTimer;
   }
 
-  entries() {
-    return Array.from(this.cache).map(([key, entry]) => ({ key, entry }));
+  getState<T>(key: string) {
+    const state = this.cache.get(key);
+
+    if (state === undefined)
+      return {
+        status: "initialised",
+        data: null,
+        promise: null,
+        error: null,
+      } as QueryState<T>;
+
+    return state as QueryState<T>;
   }
 
-  has(key: string) {
-    return this.cache.has(key);
+  private setState<T>(key: string, state: QueryState<T>): void {
+    this.cache.set(key, state);
+    this.notify(key);
   }
 
   invalidate(key: string) {
-    this.cache.delete(key);
+    this.setState(key, {
+      status: "initialised",
+      data: null,
+      error: null,
+      promise: null,
+    });
   }
 
-  getStatus(key: string) {
-    const entry = this.cache.get(key);
+  subscribe<T>(
+    key: string,
+    subscriber: (state: QueryState<T>) => void,
+  ): VoidFunction {
+    const currentState = this.getState<T>(key);
 
-    if (!entry) return;
+    subscriber(currentState);
 
-    return entry.status;
+    const subscribers =
+      this.subscribers.get(key) ?? new Set<Subscriber<unknown>>();
+
+    subscribers.add(subscriber as Subscriber<unknown>);
+    this.subscribers.set(key, subscribers);
+
+    return () => this.unsubscribe(key, subscriber as Subscriber<unknown>);
   }
 
-  subscribe<T>(key: string, subscriber: (data: T) => void): Unsubscribe {
-    const listeners = this.listeners.get(key) ?? new Set<Subscriber<T>>();
-    listeners.add(subscriber);
+  private unsubscribe(key: string, subscriber: Subscriber<unknown>) {
+    const subscribers = this.subscribers.get(key);
 
-    this.listeners.set(key, listeners);
+    if (!subscribers) return;
 
-    return () => this.unsubscribe(key, subscriber);
+    subscribers.delete(subscriber);
+
+    this.subscribers.set(key, subscribers);
   }
 
-  private unsubscribe(key: string, subscriber: VoidFunction) {
-    const listeners = this.listeners.get(key);
+  private notify(key: string) {
+    const affectedListeners = this.subscribers.get(key);
+    const state = this.cache.get(key);
 
-    if (!listeners) return;
-
-    listeners.delete(subscriber);
-
-    this.listeners.set(key, listeners);
-  }
-
-  notify<T>(key: string, data: T) {
-    const affectedListeners = this.listeners.get(key);
-
+    if (!state) return;
     if (!affectedListeners) return;
 
     for (const listener of affectedListeners) {
-      listener(data);
+      listener(state);
     }
   }
 
-  refetch<T>(fetcher: () => Promise<T>, key: string) {
-    console.log("stale data -- fetching in the background");
+  private executeCall<T>(
+    fetcher: () => Promise<T>,
+    key: string,
+    isRefreshing = false,
+  ) {
+    const previousState = this.getState(key) as QueryState<T>;
+
     const request = fetcher()
       .then((data) => {
-        this.cache.set(key, {
+        this.setState(key, {
           addedAt: Date.now(),
           status: "fulfilled",
-          value: data,
+          data: data,
+          error: null,
+          promise: null,
         });
-        this.notify(key, data);
         return data;
       })
       .catch((error) => {
-        this.cache.delete(key);
+        this.setState(key, {
+          status: "error",
+          error:
+            error instanceof Error ? error : new Error("Something went wrong"),
+          data: previousState.data,
+          addedAt: null,
+          promise: null,
+        });
         throw error;
       });
 
-    this.cache.set(key, { status: "pending", value: request });
+    this.setState(
+      key,
+      !isRefreshing
+        ? {
+            status: "pending",
+            data: null,
+            promise: request,
+            error: null,
+            addedAt: null,
+          }
+        : {
+            status: "refreshing",
+            data:
+              previousState?.status === "fulfilled" ? previousState.data : null,
+            error: null,
+            addedAt:
+              previousState?.status === "fulfilled"
+                ? previousState.addedAt
+                : null,
+            promise: request,
+          },
+    );
 
     return request;
   }
 
-  async fetch<T>(fetcher: () => Promise<T>, key: string): Promise<T> {
-    const entry = this.cache.get(key);
+  fetch<T>(
+    fetcher: () => Promise<T>,
+    key: string,
+    staleTime?: number,
+  ): Promise<T> {
+    const state = this.getState<T>(key);
+    switch (state.status) {
+      case "pending":
+      case "refreshing":
+        return state.promise;
 
-    if (entry) {
-      if (entry.status === "fulfilled") {
-        console.log("hit cache -- avoiding calling backend");
-        if (Date.now() - entry.addedAt > INVALIDATION_TIMER) {
-          this.invalidate(key);
-          this.refetch(fetcher, key);
-          return entry.value as T;
+      case "initialised":
+      case "error":
+        return this.executeCall(fetcher, key);
+
+      case "fulfilled":
+        if (
+          Date.now() - state.addedAt <
+          (staleTime ?? this.invalidationTimer)
+        ) {
+          return Promise.resolve(state.data);
         }
-      }
-      return entry.value as Promise<T>;
+
+        return this.executeCall(fetcher, key, true);
     }
-
-    console.log("calling backend...");
-    const request = fetcher()
-      .then((data) => {
-        this.cache.set(key, {
-          addedAt: Date.now(),
-          status: "fulfilled",
-          value: data,
-        });
-        this.notify(key, data);
-        return data;
-      })
-      .catch((error) => {
-        this.cache.delete(key);
-        throw error;
-      });
-
-    this.cache.set(key, { status: "pending", value: request });
-
-    return request;
   }
 }
 

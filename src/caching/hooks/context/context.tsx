@@ -1,5 +1,5 @@
 import { createContext, useContext, type ReactNode } from "react";
-import type Cache from "./cache";
+import type Cache from "../../cache";
 
 const QueryContext = createContext<Cache | null>(null);
 
