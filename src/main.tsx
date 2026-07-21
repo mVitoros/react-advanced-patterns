@@ -5,6 +5,7 @@ import { QueryProvider } from "./caching/hooks/context/context.tsx";
 import Cache from "./caching/cache.ts";
 import { createBrowserRouter, RouterProvider } from "react-router";
 import { CacheDemoPage } from "./caching/demo/demo.tsx";
+import { VirtualizedListDemoPage } from "./virtualization/demo/demo.tsx";
 
 const cache = new Cache(10 * 1000);
 
@@ -12,6 +13,10 @@ const router = createBrowserRouter([
   {
     path: "/",
     Component: CacheDemoPage,
+  },
+  {
+    path: "list",
+    Component: VirtualizedListDemoPage,
   },
 ]);
 
