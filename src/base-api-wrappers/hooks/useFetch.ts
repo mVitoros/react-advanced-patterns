@@ -1,45 +1,63 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
-export const useFetch = <T>(fetcher: (signal?: AbortSignal) => Promise<T>) => {
+export const useFetch = <T>(
+  fetcher: (signal?: AbortSignal) => Promise<T>,
+  autoFetch = true,
+) => {
   const [data, setData] = useState<T | null>(null);
   const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Error | null>(null);
 
-  useEffect(() => {
-    const controller = new AbortController();
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const requestId = useRef(0);
 
-    const executeCall = async () => {
+  const executeCall = useCallback(
+    async (signal?: AbortSignal) => {
+      const id = ++requestId.current;
+
       setIsLoading(true);
       setError(null);
 
       try {
-        const result = await fetcher(controller.signal);
+        const result = await fetcher(signal);
 
-        if (!controller.signal.aborted) {
+        if (!signal?.aborted && id === requestId.current) {
           setData(result);
         }
       } catch (error) {
         if (error instanceof Error && error.name === "AbortError") return;
 
-        if (!controller.signal.aborted) {
-          setData(null);
+        if (!signal?.aborted && id === requestId.current) {
           setError(
             error instanceof Error
-              ? error.message
-              : "Something went wrong with the request",
+              ? error
+              : new Error("Something went wrong with the request"),
           );
         }
       } finally {
-        if (!controller.signal.aborted) {
+        if (!signal?.aborted && id === requestId.current) {
           setIsLoading(false);
         }
       }
-    };
+    },
+    [fetcher],
+  );
 
-    executeCall();
+  const initiateRequest = useCallback(() => {
+    abortControllerRef.current?.abort();
 
-    return () => controller.abort();
-  }, [fetcher]);
+    abortControllerRef.current = new AbortController();
 
-  return [data, isLoading, error] as const;
+    executeCall(abortControllerRef.current.signal);
+  }, [executeCall]);
+
+  useEffect(() => {
+    if (!autoFetch) return;
+
+    initiateRequest();
+
+    return () => abortControllerRef.current?.abort();
+  }, [initiateRequest, autoFetch]);
+
+  return { data, isLoading, error, refetch: initiateRequest };
 };

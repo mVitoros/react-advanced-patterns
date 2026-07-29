@@ -6,6 +6,7 @@ import Cache from "./caching/cache.ts";
 import { createBrowserRouter, RouterProvider } from "react-router";
 import { CacheDemoPage } from "./caching/demo/demo.tsx";
 import { VirtualizedListDemoPage } from "./virtualization/demo/demo.tsx";
+import { BaseApiWrappersDemoPage } from "./base-api-wrappers/demo/demo.tsx";
 
 const cache = new Cache(10 * 1000);
 
@@ -17,6 +18,10 @@ const router = createBrowserRouter([
   {
     path: "list",
     Component: VirtualizedListDemoPage,
+  },
+  {
+    path: "api",
+    Component: BaseApiWrappersDemoPage,
   },
 ]);
 
