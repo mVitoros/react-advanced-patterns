@@ -7,79 +7,106 @@ type FetcherReturn<T> = {
   data: T[];
 };
 
-export const usePaginatedFetch = <T>(
-  pageSize = 10,
+type PaginatedFetchType<T> = {
+  pageSize: number;
   fetcher: (
     limit: number,
     skip: number,
     signal?: AbortSignal,
-  ) => Promise<FetcherReturn<T>>,
-) => {
+  ) => Promise<FetcherReturn<T>>;
+};
+
+export const usePaginatedFetch = <T>({
+  pageSize,
+  fetcher,
+}: PaginatedFetchType<T>) => {
   const [response, setResponse] = useState<FetcherReturn<T> | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<Error | null>(null);
-  const [refreshVersion, setRefreshVersion] = useState(0);
 
-  const [skip, setSkip] = useState(0);
+  const skipRef = useRef(0);
 
   const abortControllerRef = useRef<AbortController | null>(null);
 
-  const executeCall = useCallback(async () => {
-    abortControllerRef.current?.abort();
+  const executeCall = useCallback(
+    async (isRefetch = false) => {
+      abortControllerRef.current?.abort();
 
-    const controller = new AbortController();
+      const controller = new AbortController();
 
-    abortControllerRef.current = controller;
+      abortControllerRef.current = controller;
 
-    try {
-      setIsLoading(true);
-      setError(null);
-
-      const response = await fetcher(pageSize, skip, controller.signal);
-
-      if (!controller.signal.aborted) {
-        setResponse((prev) => ({
-          total: response.total,
-          skip: response.skip,
-          limit: response.limit,
-          data: prev ? [...prev.data, ...response.data] : response.data,
-        }));
+      try {
+        setIsLoading(true);
         setError(null);
-      }
-    } catch (error) {
-      if (error instanceof Error && error.name === "AbortError") {
-        return;
-      }
 
-      if (!controller.signal.aborted) {
-        setError(
-          error instanceof Error ? error : new Error("Something went wrong"),
+        const nextPage = await fetcher(
+          pageSize,
+          skipRef.current,
+          controller.signal,
         );
+
+        if (!controller.signal.aborted) {
+          setResponse((prev) => {
+            return {
+              total: nextPage.total,
+              skip: nextPage.skip,
+              limit: nextPage.limit,
+              data: !prev
+                ? nextPage.data
+                : !isRefetch
+                  ? [...prev.data, ...nextPage.data]
+                  : nextPage.skip >= prev.data.length
+                    ? [...prev.data, ...nextPage.data]
+                    : [
+                        ...prev.data.slice(0, nextPage.skip),
+                        ...nextPage.data,
+                        ...prev.data.slice(nextPage.skip + nextPage.limit),
+                      ],
+            };
+          });
+        }
+      } catch (error) {
+        if (error instanceof Error && error.name === "AbortError") {
+          return;
+        }
+
+        if (!controller.signal.aborted) {
+          setError(
+            error instanceof Error ? error : new Error("Something went wrong"),
+          );
+        }
+      } finally {
+        if (!controller.signal.aborted) {
+          setIsLoading(false);
+        }
       }
-    } finally {
-      if (!controller.signal.aborted) {
-        setIsLoading(false);
-      }
-    }
-  }, [fetcher, pageSize, skip]);
+    },
+    [fetcher, pageSize],
+  );
 
   const loadMore = useCallback(() => {
-    setSkip((prev) => prev + pageSize);
-  }, [pageSize]);
+    skipRef.current = skipRef.current + pageSize;
+    executeCall();
+  }, [executeCall, pageSize]);
 
   const refresh = useCallback(() => {
+    skipRef.current = 0;
     setError(null);
     setResponse(null);
-    setSkip(0);
-    setRefreshVersion((prev) => prev + 1);
-  }, []);
+    executeCall();
+  }, [executeCall]);
+
+  const refetch = useCallback(() => {
+    executeCall(true);
+  }, [executeCall]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect
     executeCall();
 
     return () => abortControllerRef.current?.abort();
-  }, [executeCall, refreshVersion]);
+  }, [executeCall]);
 
   return {
     data: response?.data,
@@ -88,7 +115,7 @@ export const usePaginatedFetch = <T>(
     totalItems: response?.total,
     hasMore: (response?.total ?? 0) - (response?.data ?? []).length > 0,
     loadMore,
-    refetch: executeCall,
+    refetch,
     refresh,
   };
 };

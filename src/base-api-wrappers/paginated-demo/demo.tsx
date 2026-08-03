@@ -119,8 +119,16 @@ function PaginatedFeed({ pageSize }: { pageSize: number }) {
     [],
   );
 
-  const { data, isLoading, error, totalItems, hasMore, loadMore, refresh } =
-    usePaginatedFetch<Product>(pageSize, fetchProducts);
+  const {
+    data,
+    isLoading,
+    error,
+    totalItems,
+    hasMore,
+    loadMore,
+    refresh,
+    refetch,
+  } = usePaginatedFetch<Product>({ pageSize, fetcher: fetchProducts });
 
   const loadedItems = data?.length ?? 0;
 
@@ -182,6 +190,10 @@ function PaginatedFeed({ pageSize }: { pageSize: number }) {
             : hasMore
               ? "Load More"
               : "No More Items"}
+        </button>
+
+        <button className="pfetch-primary" onClick={() => refetch()}>
+          {isLoading && loadedItems > 0 ? "Loading..." : "Refetch"}
         </button>
 
         <button
