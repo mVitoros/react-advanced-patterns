@@ -8,6 +8,7 @@ import { CacheDemoPage } from "./caching/demo/demo.tsx";
 import { VirtualizedListDemoPage } from "./virtualization/demo/demo.tsx";
 import { BaseApiWrappersDemoPage } from "./base-api-wrappers/demo/demo.tsx";
 import { PaginatedFetchDemoPage } from "./base-api-wrappers/paginated-demo/demo.tsx";
+import { InfiniteScrollDemoPage } from "./infinite-scroll/demo/demo.tsx";
 
 const cache = new Cache(10 * 1000);
 
@@ -27,6 +28,10 @@ const router = createBrowserRouter([
   {
     path: "api/paginated",
     Component: PaginatedFetchDemoPage,
+  },
+  {
+    path: "scroll",
+    Component: InfiniteScrollDemoPage,
   },
 ]);
 
